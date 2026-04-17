@@ -100,14 +100,14 @@ def board_to_png(fen, filename):
 
 
 def save_card_to_anki(card_data):
-    img_filename = f"chess_{hashlib.md5(card_data['fen_before_black'].encode()).hexdigest()[:10]}.png"
-    board_to_png(card_data["fen_before_black"], img_filename)
+    img_filename = f"chess_{hashlib.md5(card_data['fen_after_black'].encode()).hexdigest()[:10]}.png"
+    board_to_png(card_data["fen_after_black"], img_filename)
 
     question = f'<img src="{img_filename}">'
     answer = f'<div style="font-size:24px;"><b>{card_data["white_san"]}</b></div>'
 
     with open(ANKI_OUTPUT_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{card_data['fen_before_black']}\t{question}\t{answer}\n")
+        f.write(f"{card_data['fen_after_black']}\t{question}\t{answer}\n")
 
 
 def analyze_position(current_fen, iteration, white_move_num, seen_black_positions):
@@ -125,12 +125,11 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
             continue
 
         fen_after_black = board.fen()
-        black_hash = board._transposition_key()
 
-        if black_hash in seen_black_positions:
+        if fen_after_black in seen_black_positions:
             continue
 
-        seen_black_positions.add(black_hash)
+        seen_black_positions.add(fen_after_black)
 
         white_reply, white_eval = get_white_move(fen_after_black, white_move_num)
 
@@ -154,6 +153,7 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
                 "advantage": white_eval,
                 "black_san": black_san,
                 "white_san": white_san,
+                "fen_after_black": fen_after_black,
             }
         )
 
