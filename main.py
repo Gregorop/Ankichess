@@ -52,7 +52,7 @@ def best_moves_from_position(fen, top_n=5):
 
 def get_white_move(fen, white_move_num):
     sf.set_fen_position(fen)
-    top_moves = sf.get_top_moves(5)
+    top_moves = sf.get_top_moves(1)
 
     if not top_moves or top_moves[0]["Centipawn"] is None:
         return None, None, False
