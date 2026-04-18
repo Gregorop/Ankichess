@@ -16,7 +16,7 @@ ANKI_OUTPUT_FILE = "chess_cards.txt"
 BACKUP_FILE = "chess_backup.pkl"
 
 MAX_ITERATIONS = 30
-TOP_BLACK_MOVES = 10
+TOP_BLACK_MOVES = 5
 ADVANTAGE_LIMIT = 3.0
 
 WHITE_PRIORITY_MOVES = [
@@ -55,13 +55,13 @@ def get_white_move(fen, white_move_num):
     top_moves = sf.get_top_moves(5)
 
     if not top_moves or top_moves[0]["Centipawn"] is None:
-        return None, None
+        return None, None, False
 
     best_move = top_moves[0]["Move"]
     best_eval = top_moves[0]["Centipawn"] / 100
 
     if white_move_num > len(WHITE_PRIORITY_MOVES):
-        return best_move, best_eval
+        return best_move, best_eval, False
 
     desired_move = WHITE_PRIORITY_MOVES[white_move_num - 1]
 
@@ -69,7 +69,7 @@ def get_white_move(fen, white_move_num):
     move = chess.Move.from_uci(desired_move)
 
     if move not in board.legal_moves:
-        return best_move, best_eval
+        return best_move, best_eval, False
 
     board.push(move)
     sf.set_fen_position(board.fen())
@@ -89,9 +89,18 @@ def get_white_move(fen, white_move_num):
     worsening = best_eval - move_eval
 
     if worsening > 3:
-        return best_move, best_eval
+        return best_move, best_eval, False
 
-    return desired_move, move_eval
+    return desired_move, move_eval, True
+
+
+def get_normalized_fen(fen):
+    """Нормализует FEN: оставляет только позицию фигур и права на рокировку"""
+    parts = fen.split()
+    # Оставляем: позицию фигур, чей ход (всегда белых для наших позиций), рокировку
+    # Убираем: битое поле, полуходы, полные ходы
+    normalized = f"{parts[0]} {parts[1]} {parts[2]}"
+    return normalized
 
 
 def board_to_png(fen, filename):
@@ -107,21 +116,21 @@ def board_to_png(fen, filename):
 
 
 def save_card_to_anki(card_data):
-    img_filename = f"chess_{hashlib.md5(card_data['fen_after_black'].encode()).hexdigest()[:10]}.png"
+    # Используем нормализованную FEN для уникальности
+    norm_fen = get_normalized_fen(card_data["fen_after_black"])
+    img_filename = f"chess_{hashlib.md5(norm_fen.encode()).hexdigest()[:10]}.png"
     board_to_png(card_data["fen_after_black"], img_filename)
 
     question = f'<img src="{img_filename}">'
     answer = f'<div style="font-size:24px;"><b>{card_data["white_san"]}</b></div>'
 
     # Создаем теги: цвет игрока (white) и номер хода
-    # Номер хода определяется из карточки (можно добавить в card_data при создании)
     move_number = card_data.get("move_number", "1")
     tags = f"white move_{move_number}"
 
     # Формат для Anki: поле1\tполе2\tполе3\t...\tтеги
-    # У нас: FEN, вопрос, ответ, теги
     with open(ANKI_OUTPUT_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{card_data['fen_after_black']}\t{question}\t{answer}\t{tags}\n")
+        f.write(f"{norm_fen}\t{question}\t{answer}\t{tags}\n")
 
 
 def analyze_position(current_fen, iteration, white_move_num, seen_black_positions):
@@ -139,13 +148,16 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
             continue
 
         fen_after_black = board.fen()
+        normalized_fen_after_black = get_normalized_fen(fen_after_black)
 
-        if fen_after_black in seen_black_positions:
+        if normalized_fen_after_black in seen_black_positions:
             continue
 
-        seen_black_positions.add(fen_after_black)
+        seen_black_positions.add(normalized_fen_after_black)
 
-        white_reply, white_eval = get_white_move(fen_after_black, white_move_num)
+        white_reply, white_eval, is_priority = get_white_move(
+            fen_after_black, white_move_num
+        )
 
         if white_reply is None:
             continue
@@ -158,8 +170,7 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
         board_before_black.push_uci(black_move)
         white_san = uci_to_san(board_before_black, white_reply)
 
-        # Определяем номер хода (например, 1, 2, 3...)
-        # Белые ходят первыми, поэтому номер хода = white_move_num
+        # Определяем номер хода (белые ходят первыми)
         move_number = white_move_num
 
         results.append(
@@ -172,11 +183,10 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
                 "black_san": black_san,
                 "white_san": white_san,
                 "fen_after_black": fen_after_black,
-                "move_number": move_number,  # Добавляем номер хода
+                "move_number": move_number,
+                "is_priority": is_priority,  # Добавляем флаг приоритетного хода
             }
         )
-
-        # print(f"{idx}. {black_san} → {white_san} ({white_eval:.2f})")
 
     return results
 
@@ -190,11 +200,14 @@ def save_backup(
     processed_positions=None,
 ):
     """Сохраняет текущее состояние для продолжения позже"""
+    # Преобразуем seen_black_positions в список для сериализации
+    seen_black_list = list(seen_black_positions) if seen_black_positions else []
+
     backup_data = {
         "iteration": iteration,
         "current_positions": current_positions,
         "visited": visited,
-        "seen_black_positions": seen_black_positions,
+        "seen_black_positions": seen_black_list,
         "total_cards": total_cards,
         "processed_positions": processed_positions if processed_positions else [],
     }
@@ -203,7 +216,7 @@ def save_backup(
         pickle.dump(backup_data, f)
 
     print(
-        f"\n✅ Бэкап сохранён: ход (итерация не считая Kf3) {iteration}, позиций {len(current_positions)}, карточек {total_cards}"
+        f"\n✅ Бэкап сохранён: итерация {iteration}, позиций {len(current_positions)}, карточек {total_cards}"
     )
 
 
@@ -215,6 +228,16 @@ def load_backup():
     try:
         with open(BACKUP_FILE, "rb") as f:
             backup_data = pickle.load(f)
+        # Восстанавливаем set из списка
+        if "seen_black_positions" in backup_data and isinstance(
+            backup_data["seen_black_positions"], list
+        ):
+            backup_data["seen_black_positions"] = set(
+                backup_data["seen_black_positions"]
+            )
+        else:
+            backup_data["seen_black_positions"] = set()
+
         print(
             f"📦 Найден бэкап: итерация {backup_data['iteration']}, "
             f"позиций {len(backup_data['current_positions'])}, "
@@ -273,7 +296,8 @@ def main():
         open(ANKI_OUTPUT_FILE, "w", encoding="utf-8").close()
 
         visited = set()
-        visited.add(chess.Board(current_fen)._transposition_key())
+        # Нормализуем FEN для visited
+        visited.add(get_normalized_fen(chess.Board(current_fen).fen()))
 
         current_positions = [(current_fen, 2)]
         seen_black_positions = set()
@@ -326,15 +350,25 @@ def main():
             )
 
             for card in cards:
-                save_card_to_anki(card)
-                total_cards += 1
+                # Сохраняем карточку ТОЛЬКО если это НЕ приоритетный ход
+                if not card["is_priority"]:
+                    save_card_to_anki(card)
+                    total_cards += 1
+                    print(
+                        f"  ✅ Карточка сохранена: {card['black_san']} → {card['white_san']} (оценка: {card['advantage']:.2f})"
+                    )
+                # else:
+                #     print(
+                #         f"  ⏭️ Приоритетный ход, карточка НЕ сохранена: {card['black_san']} → {card['white_san']} (приоритетный ход №{white_move_num})"
+                #     )
 
+                # Позицию считаем дальше в любом случае (и для приоритетных, и для обычных ходов)
                 if card["advantage"] < ADVANTAGE_LIMIT:
                     board = chess.Board(card["fen_final"])
-                    h = board._transposition_key()
+                    normalized_final = get_normalized_fen(board.fen())
 
-                    if h not in visited:
-                        visited.add(h)
+                    if normalized_final not in visited:
+                        visited.add(normalized_final)
                         next_positions.append((card["fen_final"], white_move_num + 1))
 
             # Отмечаем текущую позицию как обработанную

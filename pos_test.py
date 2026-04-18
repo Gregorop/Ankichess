@@ -7,7 +7,7 @@ sf = Stockfish(path=STOCKFISH_PATH, depth=15, parameters={"Threads": 2, "Hash": 
 sf.set_depth(15)
 
 # Тестируемая позиция
-fen = "rnb1k1nr/pp1pbppp/2p5/q3N3/8/2PP2P1/PP2PP1P/RNBQKB1R w KQkq - 1 6"
+fen = "r1bqk1nr/ppp3pp/2nb4/3p1p2/4p3/3P1NP1/PPPNPPBP/R1BQ1RK1 w kq - 0 1"
 
 
 def get_white_move_with_priority(fen):
@@ -25,7 +25,7 @@ def get_white_move_with_priority(fen):
     print(f"Stockfish best move: {best_move} (eval: {best_eval:.2f})")
 
     # Захардкоженный desired_move
-    desired_move = "b1d2"
+    desired_move = "e2e4"
 
     board = chess.Board(fen)
     move = chess.Move.from_uci(desired_move)
