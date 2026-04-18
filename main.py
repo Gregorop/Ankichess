@@ -374,8 +374,8 @@ def main():
             # Отмечаем текущую позицию как обработанную
             processed_positions.append((fen, white_move_num))
 
-            # Сохраняем бэкап ПОСЛЕ КАЖДОЙ десятой обработанной позиции
-            if count_to_backup % 10 == 0:
+            # Сохраняем бэкап ПОСЛЕ КАЖДОЙ 25 обработанной позиции
+            if count_to_backup % 25 == 0:
                 count_to_backup = 0
                 save_backup(
                     iteration,
