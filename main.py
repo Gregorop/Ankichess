@@ -77,11 +77,18 @@ def get_white_move(fen, white_move_num):
     eval_obj = sf.get_evaluation()
 
     if eval_obj["type"] == "cp":
-        move_eval = eval_obj["value"] / 100
+        raw_eval = eval_obj["value"] / 100
+        # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: после хода белых оценка дана для черных
+        # Нужно инвертировать знак для оценки с точки зрения белых
+        move_eval = -raw_eval
     else:
-        move_eval = 100 if eval_obj["value"] > 0 else -100
+        # Мат: положительное значение означает мат для текущего игрока (черных)
+        # Значит для белых это минус
+        move_eval = -100 if eval_obj["value"] > 0 else 100
 
-    if abs(best_eval - move_eval) > 3.0:
+    worsening = best_eval - move_eval
+
+    if worsening > 3:
         return best_move, best_eval
 
     return desired_move, move_eval
@@ -106,8 +113,15 @@ def save_card_to_anki(card_data):
     question = f'<img src="{img_filename}">'
     answer = f'<div style="font-size:24px;"><b>{card_data["white_san"]}</b></div>'
 
+    # Создаем теги: цвет игрока (white) и номер хода
+    # Номер хода определяется из карточки (можно добавить в card_data при создании)
+    move_number = card_data.get("move_number", "1")
+    tags = f"white move_{move_number}"
+
+    # Формат для Anki: поле1\tполе2\tполе3\t...\tтеги
+    # У нас: FEN, вопрос, ответ, теги
     with open(ANKI_OUTPUT_FILE, "a", encoding="utf-8") as f:
-        f.write(f"{card_data['fen_after_black']}\t{question}\t{answer}\n")
+        f.write(f"{card_data['fen_after_black']}\t{question}\t{answer}\t{tags}\n")
 
 
 def analyze_position(current_fen, iteration, white_move_num, seen_black_positions):
@@ -144,6 +158,10 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
         board_before_black.push_uci(black_move)
         white_san = uci_to_san(board_before_black, white_reply)
 
+        # Определяем номер хода (например, 1, 2, 3...)
+        # Белые ходят первыми, поэтому номер хода = white_move_num
+        move_number = white_move_num
+
         results.append(
             {
                 "black_move": black_move,
@@ -154,10 +172,11 @@ def analyze_position(current_fen, iteration, white_move_num, seen_black_position
                 "black_san": black_san,
                 "white_san": white_san,
                 "fen_after_black": fen_after_black,
+                "move_number": move_number,  # Добавляем номер хода
             }
         )
 
-        print(f"{idx}. {black_san} → {white_san} ({white_eval:.2f})")
+        # print(f"{idx}. {black_san} → {white_san} ({white_eval:.2f})")
 
     return results
 
@@ -184,7 +203,7 @@ def save_backup(
         pickle.dump(backup_data, f)
 
     print(
-        f"\n✅ Бэкап сохранён: ход {iteration}, позиций {len(current_positions)}, карточек {total_cards}"
+        f"\n✅ Бэкап сохранён: ход (итерация не считая Kf3) {iteration}, позиций {len(current_positions)}, карточек {total_cards}"
     )
 
 
@@ -289,6 +308,7 @@ def main():
             processed_positions,
         )
 
+        count_to_backup = 0
         for idx, (fen, white_move_num) in enumerate(current_positions, 1):
             # Пропускаем уже обработанные позиции при восстановлении
             if (fen, white_move_num) in processed_positions:
@@ -320,16 +340,19 @@ def main():
             # Отмечаем текущую позицию как обработанную
             processed_positions.append((fen, white_move_num))
 
-            # Сохраняем бэкап ПОСЛЕ КАЖДОЙ обработанной позиции
-            save_backup(
-                iteration,
-                current_positions,
-                visited,
-                seen_black_positions,
-                total_cards,
-                processed_positions,
-            )
-            print(f"💾 Бэкап сохранён после позиции {idx}/{len(current_positions)}")
+            # Сохраняем бэкап ПОСЛЕ КАЖДОЙ десятой обработанной позиции
+            if count_to_backup % 10 == 0:
+                count_to_backup = 0
+                save_backup(
+                    iteration,
+                    current_positions,
+                    visited,
+                    seen_black_positions,
+                    total_cards,
+                    processed_positions,
+                )
+                print(f"💾 Бэкап сохранён после позиции {idx}/{len(current_positions)}")
+            count_to_backup += 1
 
         current_positions = next_positions
 
