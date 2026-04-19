@@ -5,7 +5,8 @@ from stockfish import Stockfish
 import cairosvg
 import hashlib
 import pickle
-
+from PIL import Image
+import io
 
 # ========== НАСТРОЙКИ ==========
 STOCKFISH_PATH = "stockfish.exe"
@@ -19,15 +20,41 @@ MAX_ITERATIONS = 30
 TOP_BLACK_MOVES = 5
 ADVANTAGE_LIMIT = 3.0
 
-WHITE_PRIORITY_MOVES = [
-    "g1f3",
-    "d2d3",
-    "g2g3",
-    "f1g2",
-    "e1g1",
-    "b1d2",
-    "e2e4",
-]
+# Новая структура: для каждого номера хода белых список приоритетных ходов
+WHITE_PRIORITY_MOVES = {
+    1: ["g1f3"],                    # 1. Nf3
+    2: ["d2d3"],                    # 2. d3
+    3: ["g2g3"],                    # 3. g3
+    4: ["f1g2"],                    # 4. Bg2
+    5: ["e1g1"],                    # 5. O-O
+    6: ["b1d2"],                    # 6. Nbd2
+    7: ["e2e4"],                    # 7. e4
+    8: ["c2c3","Re1"],              # 
+}
+
+# Порог ухудшения для разных этапов игры
+# (номер хода: максимальное ухудшение в пешках)
+ADVANTAGE_THRESHOLDS = {
+    1: 3.0,   # 1-7 ходы: можно ухудшиться на 3 пешки
+    2: 3.0,
+    3: 3.0,
+    4: 3.0,
+    5: 3.0,
+    6: 3.0,
+    7: 3.0,
+    # Начиная с 8 хода: максимум 1 пешка ухудшения
+    8: 1.0,
+    9: 1.0,
+    10: 1.0,
+    11: 1.0,
+    12: 1.0,
+    13: 1.0,
+    14: 1.0,
+    15: 1.0,
+    16: 1.0,
+    17: 1.0,
+    18: 1.0,
+}
 # ================================
 
 
@@ -50,6 +77,61 @@ def best_moves_from_position(fen, top_n=5):
     return result
 
 
+def get_best_priority_move(fen, white_move_num, best_move, best_eval):
+    """
+    Выбирает лучший ход из приоритетных для данного номера хода.
+    Возвращает (move, eval, is_priority_used)
+    """
+    if white_move_num not in WHITE_PRIORITY_MOVES:
+        return best_move, best_eval, False
+    
+    priority_moves = WHITE_PRIORITY_MOVES[white_move_num]
+    board = chess.Board(fen)
+    
+    # Получаем порог ухудшения для этого хода
+    threshold = ADVANTAGE_THRESHOLDS.get(white_move_num, 1.0)
+    
+    best_priority_move = None
+    best_priority_eval = -float('inf')
+    
+    for move_uci in priority_moves:
+        move = chess.Move.from_uci(move_uci)
+        
+        # Проверяем, легален ли ход
+        if move not in board.legal_moves:
+            continue
+        
+        # Делаем ход и смотрим оценку
+        board_copy = board.copy()
+        board_copy.push(move)
+        sf.set_fen_position(board_copy.fen())
+        
+        eval_obj = sf.get_evaluation()
+        
+        if eval_obj["type"] == "cp":
+            raw_eval = eval_obj["value"] / 100
+            # Инвертируем знак (оценка дана для чёрных)
+            move_eval = -raw_eval
+        else:
+            # Мат
+            move_eval = -100 if eval_obj["value"] > 0 else 100
+        
+        # Проверяем, не слишком ли плох ход
+        worsening = best_eval - move_eval
+        
+        if worsening <= threshold:
+            # Ход приемлем, выбираем лучший по оценке
+            if move_eval > best_priority_eval:
+                best_priority_eval = move_eval
+                best_priority_move = move_uci
+    
+    if best_priority_move:
+        return best_priority_move, best_priority_eval, True
+    else:
+        # Нет приемлемого приоритетного хода, используем лучший ход движка
+        return best_move, best_eval, False
+
+
 def get_white_move(fen, white_move_num):
     sf.set_fen_position(fen)
     top_moves = sf.get_top_moves(1)
@@ -59,39 +141,9 @@ def get_white_move(fen, white_move_num):
 
     best_move = top_moves[0]["Move"]
     best_eval = top_moves[0]["Centipawn"] / 100
-
-    if white_move_num > len(WHITE_PRIORITY_MOVES):
-        return best_move, best_eval, False
-
-    desired_move = WHITE_PRIORITY_MOVES[white_move_num - 1]
-
-    board = chess.Board(fen)
-    move = chess.Move.from_uci(desired_move)
-
-    if move not in board.legal_moves:
-        return best_move, best_eval, False
-
-    board.push(move)
-    sf.set_fen_position(board.fen())
-
-    eval_obj = sf.get_evaluation()
-
-    if eval_obj["type"] == "cp":
-        raw_eval = eval_obj["value"] / 100
-        # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: после хода белых оценка дана для черных
-        # Нужно инвертировать знак для оценки с точки зрения белых
-        move_eval = -raw_eval
-    else:
-        # Мат: положительное значение означает мат для текущего игрока (черных)
-        # Значит для белых это минус
-        move_eval = -100 if eval_obj["value"] > 0 else 100
-
-    worsening = best_eval - move_eval
-
-    if worsening > 3:
-        return best_move, best_eval, False
-
-    return desired_move, move_eval, True
+    
+    # Пытаемся выбрать лучший приоритетный ход
+    return get_best_priority_move(fen, white_move_num, best_move, best_eval)
 
 
 def get_normalized_fen(fen):
@@ -105,13 +157,29 @@ def get_normalized_fen(fen):
 
 def board_to_png(fen, filename):
     board = chess.Board(fen)
-    svg = chess.svg.board(board=board, size=400)
-    png = cairosvg.svg2png(bytestring=svg.encode("utf-8"))
-
+    
+    svg = chess.svg.board(
+        board=board, 
+        size=400,
+        fill=dict(light="#f0d9b5", dark="#b58863")
+    )
+    
+    png_data = cairosvg.svg2png(bytestring=svg.encode("utf-8"))
+    img = Image.open(io.BytesIO(png_data))
+    
+    # Keep 100x100 (still 16x reduction from 400x400)
+    img_balanced = img.resize((100, 100), Image.Resampling.LANCZOS)
+    
+    output = io.BytesIO()
+    # Use palette mode for even smaller files
+    img_balanced.convert('P', palette=Image.ADAPTIVE).save(
+        output, format='PNG', optimize=True, compress_level=9
+    )
+    
     path = os.path.join(ANKI_MEDIA_COLLECTION, filename)
     with open(path, "wb") as f:
-        f.write(png)
-
+        f.write(output.getvalue())
+    
     return filename
 
 
@@ -357,10 +425,10 @@ def main():
                     print(
                         f"  ✅ Карточка сохранена: {card['black_san']} → {card['white_san']} (оценка: {card['advantage']:.2f})"
                     )
-                # else:
-                #     print(
-                #         f"  ⏭️ Приоритетный ход, карточка НЕ сохранена: {card['black_san']} → {card['white_san']} (приоритетный ход №{white_move_num})"
-                #     )
+                else:
+                    print(
+                        f"  ⏭️ Приоритетный ход, карточка НЕ сохранена: {card['black_san']} → {card['white_san']} (приоритетный ход №{white_move_num})"
+                    )
 
                 # Позицию считаем дальше в любом случае (и для приоритетных, и для обычных ходов)
                 if card["advantage"] < ADVANTAGE_LIMIT:

@@ -5,7 +5,8 @@ from stockfish import Stockfish
 import cairosvg
 import hashlib
 import pickle
-
+from PIL import Image
+import io
 
 # ========== НАСТРОЙКИ ==========
 STOCKFISH_PATH = "stockfish.exe"
@@ -22,8 +23,8 @@ ADVANTAGE_LIMIT = 3.0
 # Фиксированные симметричные ходы черных (в ответ на ходы белых)
 # Первый ход черных всегда Nf6, затем d6, затем g6
 BLACK_PRIORITY_MOVES = [
-    "g8f6",  # Ng8-f6 (симметрично g1f3)
     "d7d6",  # d7-d6 (симметрично d2d3)
+    "g8f6",  # Ng8-f6 (симметрично g1f3)
     "g7g6",  # g7-g6 (симметрично g2g3)
     "f8g7",  # Bf8-g7 (симметрично f1g2)
     "e8g8",  # O-O (симметрично e1g1 - короткая рокировка)
@@ -117,13 +118,27 @@ def get_normalized_fen(fen):
 def board_to_png(fen, filename):
     board = chess.Board(fen)
     # orientation=chess.BLACK - переворачивает доску (чёрные снизу)
-    svg = chess.svg.board(board=board, size=400, orientation=chess.BLACK)
-    png = cairosvg.svg2png(bytestring=svg.encode("utf-8"))
-
+    svg = chess.svg.board(
+        board=board, 
+        size=400, 
+        orientation=chess.BLACK,
+        fill=dict(light="#f0d9b5", dark="#b58863")  # Lichess стиль
+    )
+    png_data = cairosvg.svg2png(bytestring=svg.encode("utf-8"))
+    
+    # Сжатие изображения
+    img = Image.open(io.BytesIO(png_data))
+    img_balanced = img.resize((100, 100), Image.Resampling.LANCZOS)  # Уменьшаем в 16 раз
+    
+    output = io.BytesIO()
+    img_balanced.convert('P', palette=Image.ADAPTIVE).save(
+        output, format='PNG', optimize=True, compress_level=9
+    )
+    
     path = os.path.join(ANKI_MEDIA_COLLECTION, filename)
     with open(path, "wb") as f:
-        f.write(png)
-
+        f.write(output.getvalue())
+    
     return filename
 
 
